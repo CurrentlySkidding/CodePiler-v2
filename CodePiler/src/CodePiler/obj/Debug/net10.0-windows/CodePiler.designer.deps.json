@@ -1,0 +1,94 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "dnlib/4.5.0": {
+        "runtime": {
+          "lib/net6.0/dnlib.dll": {
+            "assemblyVersion": "4.5.0.0",
+            "fileVersion": "4.5.0.0"
+          }
+        }
+      },
+      "ICSharpCode.BamlDecompiler/11.3.0.10298": {
+        "dependencies": {
+          "ICSharpCode.Decompiler": "11.3.0.10298"
+        },
+        "runtime": {
+          "lib/net10.0/ICSharpCode.BamlDecompiler.dll": {
+            "assemblyVersion": "11.3.0.10298",
+            "fileVersion": "11.3.0.10298"
+          }
+        }
+      },
+      "ICSharpCode.Decompiler/11.3.0.10298": {
+        "runtime": {
+          "lib/netstandard2.0/ICSharpCode.Decompiler.dll": {
+            "assemblyVersion": "11.3.0.10298",
+            "fileVersion": "11.3.0.10298"
+          }
+        }
+      },
+      "Microsoft.CodeAnalysis.Common/5.6.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.CodeAnalysis.dll": {
+            "assemblyVersion": "5.6.0.0",
+            "fileVersion": "5.600.26.26310"
+          }
+        }
+      },
+      "Microsoft.CodeAnalysis.CSharp/5.6.0": {
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Common": "5.6.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.CodeAnalysis.CSharp.dll": {
+            "assemblyVersion": "5.6.0.0",
+            "fileVersion": "5.600.26.26310"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "dnlib/4.5.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-YkwstIbjyiJ12uGIAN8oSmImgVFkPHit7MJXPHvJqeKV1DMNqxZWszjHfykgiSs4Y/XmjnZts7pI2/AYme5/uA==",
+      "path": "dnlib/4.5.0",
+      "hashPath": "dnlib.4.5.0.nupkg.sha512"
+    },
+    "ICSharpCode.BamlDecompiler/11.3.0.10298": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-bkn8uriBzZro2oXHs74yzx+92bVMGSxpQg+49Zd6iowEq2Lk4dZ1WSMTxWef6lvQ5hFQXCMygFbvjNp5EJbTXw==",
+      "path": "icsharpcode.bamldecompiler/11.3.0.10298",
+      "hashPath": "icsharpcode.bamldecompiler.11.3.0.10298.nupkg.sha512"
+    },
+    "ICSharpCode.Decompiler/11.3.0.10298": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-4whRVvWUY81twNqzSxLiwxTlZn1oGBYIMwOILn60lv71ty3W7V6KepmSbiIsiIlylkEE9I+G0PR1zDaioLHtXw==",
+      "path": "icsharpcode.decompiler/11.3.0.10298",
+      "hashPath": "icsharpcode.decompiler.11.3.0.10298.nupkg.sha512"
+    },
+    "Microsoft.CodeAnalysis.Common/5.6.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-eWYNB5e92PSdkQ0xcmy2aLtrvBXNydnVi0Hj/VjaAely6XBqA3By+ClGAJaj4d16pzQmrXPLLK9RDVuS1Ec9xQ==",
+      "path": "microsoft.codeanalysis.common/5.6.0",
+      "hashPath": "microsoft.codeanalysis.common.5.6.0.nupkg.sha512"
+    },
+    "Microsoft.CodeAnalysis.CSharp/5.6.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-r1DrKQ/L0xTw03wJrLr36AMQNslyaeEKBFyFmQcOKa8HX3YvmhY//JEUafb6IR/m0gmaUVCfBTWitKJRNb7YAA==",
+      "path": "microsoft.codeanalysis.csharp/5.6.0",
+      "hashPath": "microsoft.codeanalysis.csharp.5.6.0.nupkg.sha512"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "dgSpecHash": "6A3L5F92U84=",
+  "success": true,
+  "projectFilePath": "D:\\Projects\\claude\\CodePiler\\src\\CodePiler.Core\\CodePiler.Core.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\kdaddy\\.nuget\\packages\\dnlib\\4.5.0\\dnlib.4.5.0.nupkg.sha512",
+    "C:\\Users\\kdaddy\\.nuget\\packages\\icsharpcode.bamldecompiler\\11.3.0.10298\\icsharpcode.bamldecompiler.11.3.0.10298.nupkg.sha512",
+    "C:\\Users\\kdaddy\\.nuget\\packages\\icsharpcode.decompiler\\11.3.0.10298\\icsharpcode.decompiler.11.3.0.10298.nupkg.sha512",
+    "C:\\Users\\kdaddy\\.nuget\\packages\\microsoft.codeanalysis.analyzers\\5.3.0\\microsoft.codeanalysis.analyzers.5.3.0.nupkg.sha512",
+    "C:\\Users\\kdaddy\\.nuget\\packages\\microsoft.codeanalysis.common\\5.6.0\\microsoft.codeanalysis.common.5.6.0.nupkg.sha512",
+    "C:\\Users\\kdaddy\\.nuget\\packages\\microsoft.codeanalysis.csharp\\5.6.0\\microsoft.codeanalysis.csharp.5.6.0.nupkg.sha512"
+  ],
+  "logs": []
+}
