@@ -12,7 +12,15 @@ static class Unpacker
     public static ModuleDefMD UndoTamper(ModuleDefMD m, byte[] file, ILog log, CancellationToken ct)
     {
         var tamper = ObfuscatorDetector.FindTamper(m);
-        if (tamper == null) return m;
+        if (tamper == null)
+        {
+            var cctor = m.GlobalType.FindStaticConstructor();
+            bool hasMemPatch = cctor?.Body != null && m.GetTypes().SelectMany(t => t.Methods)
+                .Any(x => x.IsPinvokeImpl && x.ImplMap?.Name == "VirtualProtect"
+                    || (x.HasBody && x.Body.Instructions.Any(i => i.Operand is IMethod im && im.Name.String == "GetHINSTANCE")));
+            if (!hasMemPatch) return m;
+            tamper = cctor;
+        }
 
         try
         {
@@ -21,11 +29,13 @@ static class Unpacker
             Array.Copy(file, image, Math.Min((int)pe.ImageNTHeaders.OptionalHeader.SizeOfHeaders, file.Length));
             foreach (var s in pe.ImageSectionHeaders)
                 Array.Copy(file, (int)s.PointerToRawData, image, (int)s.VirtualAddress, SectionLen(s, file, image));
+            var before = (byte[])image.Clone();
 
             var emu = new Emulator(m, ct) { StepLimit = 2_000_000_000 };
             emu.ImageBase = emu.Mem.Map(image);
             emu.SkipModuleInit();
             emu.Call(tamper, null);
+            if (image.AsSpan().SequenceEqual(before)) return m;
 
             var fixedUp = (byte[])file.Clone();
             foreach (var s in pe.ImageSectionHeaders)

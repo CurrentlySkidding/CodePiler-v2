@@ -26,6 +26,7 @@ static class JunkRemover
             if (cctor.Body.Instructions.All(i => i.OpCode.Code is Code.Nop or Code.Ret)) m.GlobalType.Methods.Remove(cctor);
         }
         n += KillAntiDebug(m);
+        n += StripDeadHandlers(m);
 
         var suspects = decrypters.Select(d => d.DeclaringType).Append(m.GlobalType).ToHashSet();
         for (int round = 0; round < 10; round++)
@@ -178,9 +179,32 @@ static class JunkRemover
                 bool bails = calls.Any(c => c is "System.Environment.FailFast" or "System.Environment.Exit" or "System.Diagnostics.Process.Kill");
                 if (looks && bails) bad.Add(x);
             }
-        if (bad.Count == 0) return 0;
-
         int n = 0;
+
+        // Neutralize inline Debugger.IsAttached / IsLogging / FailFast checks in <Module>..cctor
+        var modCctor = m.GlobalType.FindStaticConstructor();
+        if (modCctor?.Body != null)
+        {
+            var il = modCctor.Body.Instructions;
+            for (int i = 0; i < il.Count; i++)
+            {
+                if (il[i].OpCode.Code != Code.Call || il[i].Operand is not IMethod cm) continue;
+                string full = cm.DeclaringType?.FullName + "." + cm.Name;
+                if (full is "System.Diagnostics.Debugger.get_IsAttached" or "System.Diagnostics.Debugger.IsLogging")
+                {
+                    il[i].OpCode = OpCodes.Ldc_I4_0;
+                    il[i].Operand = null;
+                    n++;
+                }
+                else if (full == "System.Environment.FailFast")
+                {
+                    il[i].OpCode = OpCodes.Pop;
+                    il[i].Operand = null;
+                    n++;
+                }
+            }
+        }
+
         foreach (var t in m.GetTypes())
             foreach (var x in t.Methods.Where(x => x.Body != null && !bad.Contains(x)))
                 foreach (var i in x.Body.Instructions)
@@ -203,5 +227,31 @@ static class JunkRemover
                 foreach (var i in x.Body.Instructions)
                     if (i.Operand is FieldDef f) r.Add(f);
         return r;
+    }
+
+    static int StripDeadHandlers(ModuleDefMD m)
+    {
+        int n = 0;
+        foreach (var t in m.GetTypes())
+            foreach (var x in t.Methods)
+            {
+                if (x.Body == null || x.Body.ExceptionHandlers.Count == 0) continue;
+                var il = x.Body.Instructions;
+                foreach (var eh in x.Body.ExceptionHandlers.ToList())
+                {
+                    int hs = il.IndexOf(eh.HandlerStart);
+                    int he = eh.HandlerEnd == null ? il.Count : il.IndexOf(eh.HandlerEnd);
+                    if (hs < 0 || he <= hs) { x.Body.ExceptionHandlers.Remove(eh); n++; continue; }
+                    bool noop = true;
+                    for (int i = hs; i < he; i++)
+                        if (il[i].OpCode.Code is not (Code.Nop or Code.Endfinally or Code.Endfilter)) { noop = false; break; }
+                    if (noop && eh.HandlerType is ExceptionHandlerType.Fault or ExceptionHandlerType.Finally)
+                    {
+                        x.Body.ExceptionHandlers.Remove(eh);
+                        n++;
+                    }
+                }
+            }
+        return n;
     }
 }

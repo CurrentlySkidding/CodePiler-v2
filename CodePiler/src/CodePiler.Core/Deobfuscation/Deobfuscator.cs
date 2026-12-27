@@ -62,7 +62,7 @@ public class Deobfuscator(ConvertOptions opt, ILog log)
         }
 
         var emu = new Emulator(m, ct);
-        ICollection<MethodDef> dead = [];
+        var dead = new HashSet<MethodDef>();
         if (opt.DecryptStrings)
         {
             var dec = new ConstantDecrypter(m, dirty, emu, ct);
@@ -73,13 +73,30 @@ public class Deobfuscator(ConvertOptions opt, ILog log)
                 FixFlow(m, dirty, ct);
                 dec.Run();
             }
-            dead = dec.Used;
+            dead.UnionWith(dec.Used);
             if (dec.Count > 0) log.Write($"  decrypted {dec.Count} strings/constants", LogLevel.Good);
             if (dec.Fails.Count > 0) log.Write($"  {dec.Fails.Count} constants wouldn't decrypt ({dec.Fails[0]})", LogLevel.Warn);
             if (dirty)
             {
                 if (emu.LoadedAssemblies.Count == 0 && dec.Count == 0) Quiet(emu.RunModuleInit);
                 Unpacker.MergeHidden(m, emu.LoadedAssemblies, log);
+            }
+        }
+
+        // reverse-VM: recover DynamicMethod-hidden bodies and devirtualize bytecode VMs
+        var vm = new VmRecoverer(m, emu, log, ct);
+        vm.Run();
+        dead.UnionWith(vm.Used);
+        if (vm.BodiesRecovered > 0)
+        {
+            if (opt.FixControlFlow) FixFlow(m, dirty, ct);
+            if (opt.InlineProxies && dirty) ProxyInliner.Run(m, res.Found.ShortNames);
+            if (opt.DecryptStrings)
+            {
+                var dec2 = new ConstantDecrypter(m, dirty, emu, ct);
+                dec2.Run();
+                dead.UnionWith(dec2.Used);
+                if (dec2.Count > 0) log.Write($"  decrypted {dec2.Count} strings/constants in recovered bodies", LogLevel.Good);
             }
         }
         if (opt.RemoveJunk && dirty)

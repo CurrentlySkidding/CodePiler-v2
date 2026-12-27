@@ -88,6 +88,99 @@ class TypeToken { public TypeSig Sig; }
 
 class FieldToken { public FieldDef Field; }
 
+class MethodToken { public IMethod Method; }
+
+class FakeDynamicMethod
+{
+    public string Name;
+    public TypeSig RetType;
+    public TypeSig[] ParamTypes = [];
+    public byte[] Code;
+    public byte[] LocalSig;
+    public byte[] Exceptions;
+    public Dictionary<int, object> Tokens = new();
+    public List<(dnlib.DotNet.Emit.OpCode Op, object Arg)> Emitted = new();
+    public List<TypeSig> Locals = new();
+    public List<FakeLabel> Labels = new();
+    int nextTok = 1;
+
+    public int AddToken(int table, object target)
+    {
+        int tok = (table << 24) | nextTok++;
+        Tokens[tok] = target;
+        return tok;
+    }
+}
+
+class FakeDynamicILInfo(FakeDynamicMethod dm)
+{
+    public FakeDynamicMethod Dm => dm;
+}
+
+class FakeILGenerator(FakeDynamicMethod dm)
+{
+    public FakeDynamicMethod Dm => dm;
+}
+
+class FakeLocal(int index, TypeSig type)
+{
+    public int Index => index;
+    public TypeSig Type => type;
+}
+
+class FakeLabel(int id)
+{
+    public int Id => id;
+    public int Offset = -1;
+}
+
+class FakeDynamicDelegate(FakeDynamicMethod dm)
+{
+    public FakeDynamicMethod Dm => dm;
+}
+
+class FakeSignatureHelper
+{
+    public List<TypeSig> Args = new();
+    public byte[] BuildLocalSig(ModuleDef mod)
+    {
+        var sig = new LocalSig();
+        foreach (var a in Args) sig.Locals.Add(a ?? mod.CorLibTypes.Object);
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms);
+        bw.Write((byte)0x07); // LOCAL_SIG
+        WriteCompressedUInt(bw, (uint)sig.Locals.Count);
+        foreach (var l in sig.Locals) WriteType(bw, l);
+        return ms.ToArray();
+    }
+    static void WriteCompressedUInt(BinaryWriter bw, uint v)
+    {
+        if (v <= 0x7F) bw.Write((byte)v);
+        else if (v <= 0x3FFF) { bw.Write((byte)((v >> 8) | 0x80)); bw.Write((byte)v); }
+        else { bw.Write((byte)((v >> 24) | 0xC0)); bw.Write((byte)(v >> 16)); bw.Write((byte)(v >> 8)); bw.Write((byte)v); }
+    }
+    static void WriteType(BinaryWriter bw, TypeSig t)
+    {
+        switch (t.ElementType)
+        {
+            case ElementType.Boolean: bw.Write((byte)0x02); break;
+            case ElementType.Char: bw.Write((byte)0x03); break;
+            case ElementType.I1: bw.Write((byte)0x04); break;
+            case ElementType.U1: bw.Write((byte)0x05); break;
+            case ElementType.I2: bw.Write((byte)0x06); break;
+            case ElementType.U2: bw.Write((byte)0x07); break;
+            case ElementType.I4: bw.Write((byte)0x08); break;
+            case ElementType.U4: bw.Write((byte)0x09); break;
+            case ElementType.I8: bw.Write((byte)0x0A); break;
+            case ElementType.U8: bw.Write((byte)0x0B); break;
+            case ElementType.R4: bw.Write((byte)0x0C); break;
+            case ElementType.R8: bw.Write((byte)0x0D); break;
+            case ElementType.String: bw.Write((byte)0x0E); break;
+            default: bw.Write((byte)0x1C); break; // object fallback; DecodeRawIl uses LocalSig or ResolveVar
+        }
+    }
+}
+
 // stand-ins for runtime stuff we never actually hand over
 class FakeAssembly { public byte[] Raw; }
 
@@ -95,7 +188,7 @@ class FakeModule;
 
 class FakeDomain;
 
-class FakeHandle { public object Target; }
+class FakeHandle { public object Target; public long Addr; }
 
 static class Conv
 {

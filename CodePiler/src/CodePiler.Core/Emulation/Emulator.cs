@@ -64,6 +64,19 @@ class Emulator
     // for stuff the module cctor would call itself, otherwise it runs twice and undoes its own work
     public void SkipModuleInit() => inited.Add(module.GlobalType);
 
+    public void InitType(TypeDef t) => EnsureInit(t);
+
+    public bool TryGetStatic(FieldDef f, out Val v)
+    {
+        if (f != null && statics.TryGetValue(f, out var arr))
+        {
+            v = arr[0];
+            return true;
+        }
+        v = Val.Null;
+        return false;
+    }
+
     // module cctors call a bunch of init junk (anti debug etc), some of it cant run. shrug it off and keep going
     public void RunModuleInit()
     {
@@ -205,10 +218,10 @@ class Emulator
         return CopyVal(StaticSlot(f.ResolveFieldDef())[0]);
     }
 
-    static EmuObject Deref(Val v)
+    static EmuObject Deref(Val v, string ctx = null)
     {
         if (v.Kind == ValKind.Ref) v = ((Slot)v.Obj).Get();
-        return v.Obj as EmuObject ?? throw new EmuException("null ref");
+        return v.Obj as EmuObject ?? throw new EmuException("null ref" + (ctx != null ? $" ({ctx}, got {v.Kind}:{v.Obj?.GetType().Name ?? "null"})" : ""));
     }
 
     // sub-int storage has to wrap like the real thing
@@ -382,7 +395,7 @@ class Emulator
                 }
                 case Code.Ldfld: case Code.Ldflda:
                 {
-                    var o = Deref(f.Pop());
+                    var o = Deref(f.Pop(), $"IL_{ins.Offset:X4} {op} {ins.Operand}");
                     int at = o.Map[((IField)ins.Operand).ResolveFieldDef()];
                     f.Push(op == Code.Ldfld ? CopyVal(o.Fields[at]) : Val.Ref(new ValSlot(o.Fields, at)));
                     break;
@@ -390,7 +403,7 @@ class Emulator
                 case Code.Stfld:
                 {
                     var v = f.Pop();
-                    var o = Deref(f.Pop());
+                    var o = Deref(f.Pop(), $"IL_{ins.Offset:X4} {op} {ins.Operand}");
                     var fd = ((IField)ins.Operand).ResolveFieldDef();
                     o.Fields[o.Map[fd]] = Narrow(v, fd.FieldType);
                     break;
@@ -487,6 +500,7 @@ class Emulator
                 case Code.Ldtoken:
                     f.Push(Val.Of(ins.Operand switch
                     {
+                        IMethod mr when mr.IsMethod => new MethodToken { Method = mr },
                         IField fr when fr.IsField => new FieldToken { Field = fr.ResolveFieldDef() },
                         ITypeDefOrRef tr => new TypeToken { Sig = Subst(tr.ToTypeSig(), f.TypeArgs, f.MethodArgs) },
                         _ => throw new EmuException("ldtoken?")
@@ -646,6 +660,18 @@ class Emulator
             f.Push(Val.Of(new EmuDelegate { Target = args[0], Method = mp.Method }));
             return;
         }
+        if (ctor.DeclaringType?.FullName == "System.Reflection.Emit.DynamicMethod")
+        {
+            var pt = (args.Length > 2 ? args[2].Obj as EmuArray : null)?.Items
+                .Select(x => (x.Obj as TypeToken)?.Sig).ToArray() ?? [];
+            f.Push(Val.Of(new FakeDynamicMethod
+            {
+                Name = args.Length > 0 ? args[0].Obj as string : "",
+                RetType = args.Length > 1 ? (args[1].Obj as TypeToken)?.Sig : null,
+                ParamTypes = pt
+            }));
+            return;
+        }
         if (owner != null && owner.Module == module)
         {
             EnsureInit(owner);
@@ -743,11 +769,21 @@ class Emulator
                 return true;
             case "System.Reflection.Module" when name == "ResolveMethod":
                 PayloadEntry = (uint)args[1].Bits;
+                if (module is ModuleDefMD md && md.ResolveToken(PayloadEntry) is IMethod rm)
+                {
+                    ret = Val.Of(new MethodToken { Method = rm });
+                    return true;
+                }
                 throw new EmuException("got what we came for");
             case "System.Runtime.InteropServices.GCHandle":
                 if (name == "Alloc") ret = Val.Of(new FakeHandle { Target = args[0].Obj });
                 else if (name == "get_Target") ret = Val.Of((((Slot)args[0].Obj).Get().Obj as FakeHandle)?.Target);
-                return name is "Alloc" or "get_Target" or "Free";
+                else if (name == "AddrOfPinnedObject" && ((Slot)args[0].Obj).Get().Obj is FakeHandle fh)
+                {
+                    if (fh.Addr == 0 && fh.Target is byte[] pb) fh.Addr = Mem.Map(pb);
+                    ret = Val.Native(fh.Addr);
+                }
+                return name is "Alloc" or "get_Target" or "Free" or "AddrOfPinnedObject";
             case "System.Reflection.Module" when name == "get_Assembly":
                 ret = Val.Of(new FakeAssembly());
                 return true;
@@ -778,6 +814,30 @@ class Emulator
             case "System.Array" when name == "CreateInstance" && args[0].Obj is TypeToken tt:
                 ret = NewArray(tt.Sig, args[1].Bits);
                 return true;
+            case "System.Reflection.Emit.DynamicMethod":
+                return FakeDynMethod(name, args, ref ret);
+            case "System.Reflection.Emit.DynamicILInfo":
+                return FakeDynInfo(name, args, ref ret);
+            case "System.Reflection.Emit.ILGenerator":
+                return FakeIlGen(name, args, ref ret);
+            case "System.Reflection.MethodBase" when name == "GetMethodFromHandle":
+                ret = args[0];
+                return true;
+            case "System.Reflection.MethodBase" when name == "Invoke" && args.Length >= 3 && args[0].Obj is MethodToken mtInv:
+            {
+                var defInv = mtInv.Method.ResolveMethodDef();
+                if (defInv == null || !defInv.HasBody) return false;
+                var invArgs = args[2].Obj is object[] oa ? oa.Select(Conv.FromClr).ToArray() : [];
+                var fullArgs = defInv.IsStatic ? invArgs : [args[1], .. invArgs];
+                ret = Run(defInv, fullArgs, null, (mtInv.Method as MethodSpec)?.GenericInstMethodSig?.GenericArguments);
+                return true;
+            }
+            case "System.Delegate" when name == "CreateDelegate":
+                if (args[^1].Obj is FakeDynamicMethod fdm) { ret = Val.Of(new FakeDynamicDelegate(fdm)); return true; }
+                if (args[^1].Obj is MethodToken dmt) { ret = Val.Of(new EmuDelegate { Target = args.Length == 3 ? args[1] : Val.Null, Method = dmt.Method }); return true; }
+                return false;
+            case "System.Reflection.Emit.SignatureHelper":
+                return FakeSigHelper(name, args, ref ret);
         }
 
         if (m.ResolveMethodDef() is { IsPinvokeImpl: true } pi && pi.ImplMap?.Name == "VirtualProtect")
@@ -813,8 +873,140 @@ class Emulator
             case "get_IsArray":
                 ret = Val.I4(tok.Sig is SZArraySig ? 1 : 0);
                 return true;
+            case "get_TypeHandle":
+                ret = args[0];
+                return true;
+            case "get_FullName":
+                ret = Val.Of(tok?.Sig?.FullName);
+                return true;
+            case "get_Name":
+                ret = Val.Of(tok?.Sig?.TypeName);
+                return true;
         }
         return false;
+    }
+
+    static bool FakeDynMethod(string name, Val[] args, ref Val ret)
+    {
+        if (args[0].Obj is not FakeDynamicMethod dm) return false;
+        switch (name)
+        {
+            case "GetDynamicILInfo":
+                ret = Val.Of(new FakeDynamicILInfo(dm));
+                return true;
+            case "GetILGenerator":
+                ret = Val.Of(new FakeILGenerator(dm));
+                return true;
+            case "CreateDelegate":
+                ret = Val.Of(new FakeDynamicDelegate(dm));
+                return true;
+            case "get_Name":
+                ret = Val.Of(dm.Name);
+                return true;
+            case "get_ReturnType":
+                ret = Val.Of(new TypeToken { Sig = dm.RetType });
+                return true;
+        }
+        return false;
+    }
+
+    static bool FakeDynInfo(string name, Val[] args, ref Val ret)
+    {
+        if (args[0].Obj is not FakeDynamicILInfo info) return false;
+        var dm = info.Dm;
+        switch (name)
+        {
+            case "GetTokenFor":
+                object target = args[1].Obj switch
+                {
+                    MethodToken mt => mt.Method,
+                    FieldToken ft => ft.Field,
+                    TypeToken tt => tt.Sig.ToTypeDefOrRef(),
+                    string s => s,
+                    byte[] sig => sig,
+                    _ => throw new EmuException("bad GetTokenFor arg")
+                };
+                int tbl = target switch
+                {
+                    IMethod => 0x0A,
+                    IField => 0x04,
+                    ITypeDefOrRef => 0x02,
+                    string => 0x70,
+                    _ => 0x11
+                };
+                ret = Val.I4(dm.AddToken(tbl, target));
+                return true;
+            case "SetCode":
+                if (args[1].Obj is byte[] code) dm.Code = (byte[])code.Clone();
+                return true;
+            case "SetLocalSignature":
+                if (args[1].Obj is byte[] lsig) dm.LocalSig = (byte[])lsig.Clone();
+                return true;
+            case "SetExceptions":
+                if (args[1].Obj is byte[] ex) dm.Exceptions = (byte[])ex.Clone();
+                return true;
+        }
+        return false;
+    }
+
+    static bool FakeIlGen(string name, Val[] args, ref Val ret)
+    {
+        if (args[0].Obj is not FakeILGenerator gen) return false;
+        var dm = gen.Dm;
+        switch (name)
+        {
+            case "DeclareLocal":
+                var loc = new FakeLocal(dm.Locals.Count, (args[1].Obj as TypeToken)?.Sig);
+                dm.Locals.Add(loc.Type);
+                ret = Val.Of(loc);
+                return true;
+            case "DefineLabel":
+                var lbl = new FakeLabel(dm.Labels.Count);
+                dm.Labels.Add(lbl);
+                ret = Val.Of(lbl);
+                return true;
+            case "MarkLabel":
+                if (args[1].Obj is FakeLabel mk) mk.Offset = dm.Emitted.Count;
+                return true;
+            case "Emit" when args.Length >= 2 && args[1].Obj is System.Reflection.Emit.OpCode rOp:
+                var dOp = ToDnlibOpCode(rOp);
+                object arg = args.Length > 2 ? args[2].Obj switch
+                {
+                    MethodToken mt => mt.Method,
+                    FieldToken ft => ft.Field,
+                    TypeToken tt => tt.Sig.ToTypeDefOrRef(),
+                    FakeLocal fl => fl,
+                    FakeLabel flb => flb,
+                    string s => s,
+                    _ => args[2].Kind == ValKind.Float ? args[2].Dbl : (object)args[2].Bits
+                } : null;
+                dm.Emitted.Add((dOp, arg));
+                return true;
+        }
+        return false;
+    }
+
+    bool FakeSigHelper(string name, Val[] args, ref Val ret)
+    {
+        switch (name)
+        {
+            case "GetLocalVarSigHelper":
+                ret = Val.Of(new FakeSignatureHelper());
+                return true;
+            case "AddArgument" when args[0].Obj is FakeSignatureHelper sh:
+                sh.Args.Add((args[1].Obj as TypeToken)?.Sig);
+                return true;
+            case "GetSignature" when args[0].Obj is FakeSignatureHelper sh:
+                ret = Val.Of(sh.BuildLocalSig(module));
+                return true;
+        }
+        return false;
+    }
+
+    static dnlib.DotNet.Emit.OpCode ToDnlibOpCode(System.Reflection.Emit.OpCode op)
+    {
+        ushort v = (ushort)op.Value;
+        return (v & 0xFF00) == 0xFE00 ? OpCodes.TwoByteOpCodes[v & 0xFF] : OpCodes.OneByteOpCodes[v & 0xFF];
     }
 
     bool FakeAsm(string name, Val[] args, ref Val ret)

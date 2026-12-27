@@ -7,13 +7,69 @@ static class ProxyInliner
 {
     public static int Run(ModuleDefMD m, bool shortNames)
     {
+        int n = 0;
+
+        // 1. Collect static function-pointer & delegate-field proxies initialized in .cctor
+        var ptrTargets = new Dictionary<FieldDef, IMethod>();
+        var fieldTargets = new Dictionary<FieldDef, IMethod>();
+        foreach (var t in m.GetTypes())
+        {
+            var cctor = t.FindStaticConstructor();
+            if (cctor?.Body == null) continue;
+            var il = cctor.Body.Instructions;
+            for (int i = 0; i < il.Count; i++)
+            {
+                if (i + 1 < il.Count &&
+                    il[i].OpCode.Code == Code.Ldftn && il[i].Operand is IMethod pTarget &&
+                    il[i + 1].OpCode.Code == Code.Stsfld && il[i + 1].Operand is FieldDef pFd)
+                {
+                    ptrTargets[pFd] = pTarget;
+                }
+                if (i + 3 < il.Count &&
+                    il[i].OpCode.Code == Code.Ldnull &&
+                    il[i + 1].OpCode.Code == Code.Ldftn && il[i + 1].Operand is IMethod dTarget &&
+                    il[i + 2].OpCode.Code == Code.Newobj &&
+                    il[i + 3].OpCode.Code == Code.Stsfld && il[i + 3].Operand is FieldDef dFd)
+                {
+                    fieldTargets[dFd] = dTarget;
+                }
+            }
+        }
+
+        // 2. Collapse `ldftn target; calli sig` and `ldsfld ptrField; calli sig` -> `call target`
+        foreach (var t in m.GetTypes())
+            foreach (var x in t.Methods)
+            {
+                if (x.Body == null) continue;
+                var il = x.Body.Instructions;
+                var targets = Folder.Targets(x);
+                for (int i = 0; i + 1 < il.Count; i++)
+                {
+                    IMethod target = null;
+                    if (il[i].OpCode.Code == Code.Ldftn && il[i].Operand is IMethod mTarget) target = mTarget;
+                    else if (il[i].OpCode.Code == Code.Ldsfld && il[i].Operand is IField fRef &&
+                        fRef.ResolveFieldDef() is { } fd && ptrTargets.TryGetValue(fd, out var fTarget)) target = fTarget;
+                    if (target == null) continue;
+
+                    int next = i + 1;
+                    while (next < il.Count && il[next].OpCode.Code == Code.Nop && !targets.Contains(il[next])) next++;
+                    if (next >= il.Count || targets.Contains(il[next]) || il[next].OpCode.Code != Code.Calli) continue;
+
+                    il[i].OpCode = OpCodes.Nop;
+                    il[i].Operand = null;
+                    il[next].OpCode = OpCodes.Call;
+                    il[next].Operand = target;
+                    n++;
+                }
+            }
+
+        // 3. Collect proxy methods (both direct call proxies and delegate-field wrapper proxies)
         var proxies = new Dictionary<MethodDef, Instruction>();
         foreach (var t in m.GetTypes())
             foreach (var x in t.Methods)
-                if (Peek(x, shortNames) is { } real) proxies[x] = real;
-        if (proxies.Count == 0) return 0;
+                if (Peek(x, shortNames, fieldTargets) is { } real) proxies[x] = real;
+        if (proxies.Count == 0) return n;
 
-        int n = 0;
         foreach (var t in m.GetTypes())
             foreach (var x in t.Methods)
             {
@@ -36,13 +92,26 @@ static class ProxyInliner
         return n;
     }
 
-    static Instruction Peek(MethodDef m, bool shortNames)
+    static Instruction Peek(MethodDef m, bool shortNames, Dictionary<FieldDef, IMethod> fieldTargets)
     {
         if (m.Body == null || !m.IsStatic || m.IsConstructor || m.IsPublic && !m.DeclaringType.IsNotPublic || m.Body.HasExceptionHandlers || m.HasGenericParameters) return null;
-        if (!NameCheck.IsBad(m.Name, shortNames)) return null;
 
         var il = m.Body.Instructions.Where(i => i.OpCode.Code != Code.Nop).ToList();
         int n = m.MethodSig.Params.Count;
+
+        // Delegate-field wrapper: ldsfld field; ldarg.0..n-1; callvirt Invoke; ret
+        if (il.Count == n + 3 && il[^1].OpCode.Code == Code.Ret &&
+            il[0].OpCode.Code == Code.Ldsfld && il[0].Operand is FieldDef fd && fieldTargets.TryGetValue(fd, out var delTarget) &&
+            il[n + 1].OpCode.Code == Code.Callvirt && (il[n + 1].Operand as IMethod)?.Name == "Invoke")
+        {
+            bool argsOk = true;
+            for (int i = 0; i < n && argsOk; i++)
+                argsOk = il[i + 1].IsLdarg() && il[i + 1].GetParameterIndex() == i;
+            if (argsOk) return OpCodes.Call.ToInstruction(delTarget);
+        }
+
+        if (!NameCheck.IsBad(m.Name, shortNames) && !m.DeclaringType.Name.String.StartsWith("<>", StringComparison.Ordinal)) return null;
+
         if (il.Count != n + 2 || il[^1].OpCode.Code != Code.Ret) return null;
         for (int i = 0; i < n; i++)
             if (!il[i].IsLdarg() || il[i].GetParameterIndex() != i) return null;

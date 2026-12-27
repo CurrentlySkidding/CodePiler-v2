@@ -19,6 +19,7 @@ static class BclBridge
             typeof(object), typeof(string), typeof(char), typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort),
             typeof(int), typeof(uint), typeof(long), typeof(ulong), typeof(float), typeof(double), typeof(decimal), typeof(IntPtr), typeof(UIntPtr),
             typeof(Math), typeof(Convert), typeof(BitConverter), typeof(Buffer), typeof(Array), typeof(Random), typeof(StringComparison),
+            typeof(Volatile), typeof(Interlocked),
             typeof(Encoding), typeof(UTF8Encoding), typeof(UnicodeEncoding), typeof(ASCIIEncoding), typeof(UTF32Encoding), typeof(StringBuilder),
             typeof(Stream), typeof(MemoryStream), typeof(BinaryReader), typeof(BinaryWriter), typeof(StringReader), typeof(TextReader), typeof(SeekOrigin),
             typeof(DeflateStream), typeof(GZipStream), typeof(BrotliStream), typeof(CompressionMode),

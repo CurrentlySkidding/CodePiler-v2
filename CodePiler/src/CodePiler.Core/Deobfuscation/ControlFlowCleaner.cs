@@ -65,7 +65,12 @@ class ControlFlowCleaner
         var il = m.Body?.Instructions;
         if (il == null) return false;
         for (int i = 2; i < il.Count; i++)
-            if (il[i].OpCode.Code == Code.Switch && il[i - 1].OpCode.Code == Code.Rem_Un && il[i - 2].IsLdcI4()) return true;
+        {
+            if (il[i].OpCode.Code != Code.Switch) continue;
+            var p = il[i - 1].OpCode.Code;
+            if ((p == Code.Rem_Un && il[i - 2].IsLdcI4()) || p is Code.Xor or Code.And or Code.Add or Code.Sub or Code.Ldloc or Code.Ldloc_S)
+                return true;
+        }
         return false;
     }
 
